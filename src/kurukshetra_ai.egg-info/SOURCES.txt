@@ -1,0 +1,12 @@
+README.md
+pyproject.toml
+src/kurukshetra_ai/__init__.py
+src/kurukshetra_ai/client.py
+src/kurukshetra_ai/config.py
+src/kurukshetra_ai/models.py
+src/kurukshetra_ai.egg-info/PKG-INFO
+src/kurukshetra_ai.egg-info/SOURCES.txt
+src/kurukshetra_ai.egg-info/dependency_links.txt
+src/kurukshetra_ai.egg-info/requires.txt
+src/kurukshetra_ai.egg-info/top_level.txt
+tests/test_client.py

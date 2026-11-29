@@ -1,0 +1,7 @@
+Metadata-Version: 2.4
+Name: kurukshetra-ai
+Version: 0.1.0
+Summary: An applied AI engineering learning project
+Requires-Python: >=3.12
+Requires-Dist: httpx
+Requires-Dist: python-dotenv

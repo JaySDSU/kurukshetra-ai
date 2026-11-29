@@ -1,17 +1,8 @@
-
-# Python virtual environment
-.venv/
-
-# Python cache
-__pycache__/
-*.py[cod]
-
-# Environment variables and secrets
 .env
-
-# IDE
-.vscode/
-
-# OS
-.DS_Store
-Thumbs.db
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
