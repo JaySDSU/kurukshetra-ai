@@ -1,138 +1,143 @@
 import httpx
 
 from kurukshetra_ai.config import (
-    OLLAMA_CHAT_URL,
-    OLLAMA_TIMEOUT
+    OLLAMA_BASE_URL,
+    OLLAMA_CHAT_URL
 )
 
 from kurukshetra_ai.models import ChatResult
 
-
-# --------------------------------------------------
-# HTTP Client
-# --------------------------------------------------
-
-# Reusable HTTP client with connection pooling.
-# The application will close this client when exiting.
-
-_http_client = httpx.Client(
-    timeout=OLLAMA_TIMEOUT
+from kurukshetra_ai.errors import (
+    LLMConnectionError,
+    LLMTimeoutError,
+    LLMHTTPError,
+    LLMResponseError
 )
 
 
-# --------------------------------------------------
-# Chat Function
-# --------------------------------------------------
+class OllamaClient:
+    """Reusable Ollama client with dependency injection."""
 
-def chat(
-    messages: list[dict[str, str]],
-    *,
-    model: str,
-    temperature: float,
-    max_tokens: int
-) -> ChatResult:
-    """
-    Send a non-streaming chat request to Ollama.
-
-    Args:
-        messages: Conversation history.
-        model: Ollama model name.
-        temperature: Controls response randomness.
-        max_tokens: Maximum generated tokens.
-
-    Returns:
-        ChatResult containing response and metrics.
-    """
-
-    # 1. Construct request payload
-    payload = {
-        "model": model,
-        "messages": messages,
-        "stream": False,
-        "options": {
-            "temperature": temperature,
-            "num_predict": max_tokens
-        }
-    }
-
-    # 2. Send HTTP request
-    try:
-        response = _http_client.post(
-            OLLAMA_CHAT_URL,
-            json=payload
+    def __init__(
+        self,
+        http_client: httpx.Client | None = None
+    ):
+        timeout = httpx.Timeout(
+            connect=3,
+            read=120,
+            write=10,
+            pool=5
         )
 
-        response.raise_for_status()
+        # Use injected client or create production client.
+        self.http_client = http_client or httpx.Client(
+            base_url=OLLAMA_BASE_URL,
+            timeout=timeout
+        )
 
-    except httpx.ConnectError as error:
-        raise RuntimeError(
-            "Cannot connect to Ollama. "
-            "Make sure Ollama is running."
-        ) from error
+    def __enter__(self):
+        return self
 
-    except httpx.TimeoutException as error:
-        raise RuntimeError(
-            "Ollama request timed out."
-        ) from error
+    def __exit__(self, exc_type, exc_value, traceback):
+        self.close()
 
-    except httpx.HTTPStatusError as error:
-        raise RuntimeError(
-            f"Ollama HTTP error "
-            f"{error.response.status_code}: "
-            f"{error.response.text}"
-        ) from error
+    def close(self):
+        self.http_client.close()
 
-    # 3. Parse JSON response
-    result = response.json()
+    def chat(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        model: str,
+        temperature: float,
+        max_tokens: int
+    ) -> ChatResult:
 
-    # 4. Extract assistant response
-    assistant_text = (
-        result.get("message", {}).get("content", "")
-    )
+        payload = {
+            "model": model,
+            "messages": messages,
+            "stream": False,
+            "options": {
+                "temperature": temperature,
+                "num_predict": max_tokens
+            }
+        }
 
-    # 5. Extract token statistics
-    input_tokens = result.get(
-        "prompt_eval_count", 0
-    )
+        try:
+            response = self.http_client.post(
+                OLLAMA_CHAT_URL,
+                json=payload
+            )
 
-    output_tokens = result.get(
-        "eval_count", 0
-    )
+            response.raise_for_status()
 
-    # 6. Extract generation duration
-    eval_duration = result.get(
-        "eval_duration", 0
-    )
+        except httpx.TimeoutException as error:
+            raise LLMTimeoutError(
+                "Ollama request timed out."
+            ) from error
 
-    # Ollama reports duration in nanoseconds.
-    generation_seconds = (
-        eval_duration / 1_000_000_000
-    )
+        except httpx.ConnectError as error:
+            raise LLMConnectionError(
+                "Cannot connect to Ollama. "
+                "Make sure Ollama is running."
+            ) from error
 
-    # 7. Calculate generation throughput
-    tokens_per_sec = (
-        output_tokens / generation_seconds
-        if generation_seconds > 0
-        else 0.0
-    )
+        except httpx.HTTPStatusError as error:
+            raise LLMHTTPError(
+                status=error.response.status_code,
+                body=error.response.text
+            ) from error
 
-    # 8. Return standardized result
-    return ChatResult(
-        text=assistant_text,
-        stop_reason=result.get("done_reason"),
-        input_tokens=input_tokens,
-        output_tokens=output_tokens,
-        tokens_per_sec=tokens_per_sec
-    )
+        except httpx.RequestError as error:
+            raise LLMConnectionError(
+                f"Ollama request failed: {error}"
+            ) from error
 
+        # Parse response.
+        try:
+            result = response.json()
 
-# --------------------------------------------------
-# Cleanup
-# --------------------------------------------------
+        except ValueError as error:
+            raise LLMResponseError(
+                "Ollama returned invalid JSON."
+            ) from error
 
-def close_client():
-    """
-    Close the reusable HTTP client.
-    """
+        # Extract response text.
+        assistant_text = (
+            result.get("message", {}).get("content", "")
+        )
 
-    _http_client.close()
+        # Extract token statistics.
+        input_tokens = result.get(
+            "prompt_eval_count", 0
+        )
+
+        output_tokens = result.get(
+            "eval_count", 0
+        )
+
+        # Convert nanoseconds into seconds.
+        eval_duration = (
+            result.get("eval_duration", 0)
+            / 1_000_000_000
+        )
+
+        load_duration = (
+            result.get("load_duration", 0)
+            / 1_000_000_000
+        )
+
+        tokens_per_sec = (
+            output_tokens / eval_duration
+            if eval_duration > 0
+            else 0.0
+        )
+
+        return ChatResult(
+            text=assistant_text,
+            stop_reason=result.get("done_reason"),
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            tokens_per_sec=tokens_per_sec,
+            load_duration=load_duration
+        )
