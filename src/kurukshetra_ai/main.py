@@ -1,4 +1,5 @@
 import argparse
+from dotenv import load_dotenv
 
 from kurukshetra_ai.config import (
     OLLAMA_MODEL,
@@ -87,4 +88,5 @@ def main():
 
 
 if __name__ == "__main__":
+    load_dotenv()
     main()
