@@ -1,17 +1,13 @@
+
 import httpx
 
-from kurukshetra_ai.config import (
-    OLLAMA_BASE_URL,
-    OLLAMA_CHAT_URL
-)
-
+from kurukshetra_ai.config import OLLAMA_CHAT_URL
 from kurukshetra_ai.models import ChatResult
-
 from kurukshetra_ai.errors import (
     LLMConnectionError,
     LLMTimeoutError,
     LLMHTTPError,
-    LLMResponseError
+    LLMResponseError,
 )
 
 
@@ -20,20 +16,23 @@ class OllamaClient:
 
     def __init__(
         self,
-        http_client: httpx.Client | None = None
+        base_url: str,
+        timeout: httpx.Timeout,
+        http_client: httpx.Client | None = None,
     ):
-        timeout = httpx.Timeout(
-            connect=3,
-            read=120,
-            write=10,
-            pool=5
-        )
+        self._owns_client = http_client is None
 
-        # Use injected client or create production client.
-        self.http_client = http_client or httpx.Client(
-            base_url=OLLAMA_BASE_URL,
-            timeout=timeout
-        )
+        if self._owns_client:
+            self.http_client = httpx.Client(
+                base_url=base_url,
+                timeout=timeout,
+            )
+        else:
+            self.http_client = http_client
+
+    def close(self):
+        if self._owns_client:
+            self.http_client.close()
 
     def __enter__(self):
         return self
@@ -41,16 +40,13 @@ class OllamaClient:
     def __exit__(self, exc_type, exc_value, traceback):
         self.close()
 
-    def close(self):
-        self.http_client.close()
-
     def chat(
         self,
         messages: list[dict[str, str]],
         *,
         model: str,
         temperature: float,
-        max_tokens: int
+        max_tokens: int,
     ) -> ChatResult:
 
         payload = {
@@ -59,16 +55,15 @@ class OllamaClient:
             "stream": False,
             "options": {
                 "temperature": temperature,
-                "num_predict": max_tokens
-            }
+                "num_predict": max_tokens,
+            },
         }
 
         try:
             response = self.http_client.post(
                 OLLAMA_CHAT_URL,
-                json=payload
+                json=payload,
             )
-
             response.raise_for_status()
 
         except httpx.TimeoutException as error:
@@ -85,7 +80,7 @@ class OllamaClient:
         except httpx.HTTPStatusError as error:
             raise LLMHTTPError(
                 status=error.response.status_code,
-                body=error.response.text
+                body=error.response.text,
             ) from error
 
         except httpx.RequestError as error:
@@ -93,7 +88,6 @@ class OllamaClient:
                 f"Ollama request failed: {error}"
             ) from error
 
-        # Parse response.
         try:
             result = response.json()
 
@@ -102,21 +96,28 @@ class OllamaClient:
                 "Ollama returned invalid JSON."
             ) from error
 
-        # Extract response text.
-        assistant_text = (
-            result.get("message", {}).get("content", "")
-        )
+        if not isinstance(result, dict):
+            raise LLMResponseError(
+                "Ollama returned an unexpected response."
+            )
 
-        # Extract token statistics.
-        input_tokens = result.get(
-            "prompt_eval_count", 0
-        )
+        message = result.get("message")
 
-        output_tokens = result.get(
-            "eval_count", 0
-        )
+        if not isinstance(message, dict):
+            raise LLMResponseError(
+                "Ollama response is missing message."
+            )
 
-        # Convert nanoseconds into seconds.
+        assistant_text = message.get("content")
+
+        if not isinstance(assistant_text, str):
+            raise LLMResponseError(
+                "Ollama response is missing valid message content."
+            )
+
+        input_tokens = result.get("prompt_eval_count", 0)
+        output_tokens = result.get("eval_count", 0)
+
         eval_duration = (
             result.get("eval_duration", 0)
             / 1_000_000_000
@@ -139,5 +140,5 @@ class OllamaClient:
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             tokens_per_sec=tokens_per_sec,
-            load_duration=load_duration
+            load_duration=load_duration,
         )

@@ -1,17 +1,18 @@
+
 import argparse
+
+import httpx
 from dotenv import load_dotenv
 
-from kurukshetra_ai.config import (
-    OLLAMA_MODEL,
-    DEFAULT_PROMPT
-)
-
+from kurukshetra_ai.config import DEFAULT_PROMPT, get_config
 from kurukshetra_ai.client import OllamaClient
-
 from kurukshetra_ai.errors import LLMError
 
 
 def main():
+    # Load environment configuration at application startup.
+    load_dotenv()
+    config = get_config()
 
     parser = argparse.ArgumentParser(
         description="Kurukshetra AI - Ollama Client"
@@ -21,24 +22,24 @@ def main():
         "prompt",
         nargs="?",
         default=DEFAULT_PROMPT,
-        help="Prompt to send to Ollama"
+        help="Prompt to send to Ollama",
     )
 
     parser.add_argument(
         "--model",
-        default=OLLAMA_MODEL
+        default=config["model"],
     )
 
     parser.add_argument(
         "--temperature",
         type=float,
-        default=0.7
+        default=0.7,
     )
 
     parser.add_argument(
         "--max-tokens",
         type=int,
-        default=200
+        default=200,
     )
 
     args = parser.parse_args()
@@ -46,22 +47,32 @@ def main():
     messages = [
         {
             "role": "system",
-            "content": "You are a helpful AI assistant."
+            "content": "You are a helpful AI assistant.",
         },
         {
             "role": "user",
-            "content": args.prompt
-        }
+            "content": args.prompt,
+        },
     ]
 
+    timeout = httpx.Timeout(
+        connect=3,
+        read=120,
+        write=10,
+        pool=5,
+    )
+
     try:
-        with OllamaClient() as client:
+        with OllamaClient(
+            base_url=config["base_url"],
+            timeout=timeout,
+        ) as client:
 
             result = client.chat(
                 messages,
                 model=args.model,
                 temperature=args.temperature,
-                max_tokens=args.max_tokens
+                max_tokens=args.max_tokens,
             )
 
         print("\n========== LLM RESPONSE ==========\n")
@@ -74,7 +85,6 @@ def main():
             )
 
         print("\n========== PERFORMANCE ==========\n")
-
         print(f"Model: {args.model}")
         print(f"Stop reason: {result.stop_reason}")
         print(f"Input tokens: {result.input_tokens}")
@@ -88,5 +98,4 @@ def main():
 
 
 if __name__ == "__main__":
-    load_dotenv()
     main()
