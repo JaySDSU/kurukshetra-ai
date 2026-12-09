@@ -203,7 +203,14 @@ class OllamaClient:
                 json=payload,
             ) as response:
 
-                response.raise_for_status()
+                try:
+                    response.raise_for_status()
+                except httpx.HTTPStatusError as exc:
+                    body = response.read().decode("utf-8", errors="replace")
+                    raise LLMHTTPError(
+                        status=response.status_code,
+                        body=body,
+                    ) from exc
 
                 for line in response.iter_lines():
 
@@ -288,9 +295,6 @@ class OllamaClient:
             raise LLMResponseError(
                 "Ollama stream ended without a done=True chunk."
             )
-
-        except httpx.HTTPStatusError as error:
-            self._raise_http_error(error)
 
         except httpx.RequestError as error:
 
