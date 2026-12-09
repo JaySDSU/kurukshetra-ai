@@ -5,6 +5,7 @@ import httpx
 import pytest
 
 from kurukshetra_ai.client import OllamaClient
+from kurukshetra_ai.models import TextDelta, StreamDone
 
 from kurukshetra_ai.errors import (
     LLMConnectionError,
@@ -33,16 +34,20 @@ def success_response(done_reason="stop"):
 
 
 def make_client(handler):
+    transport = httpx.MockTransport(handler)
+
     http_client = httpx.Client(
-        transport=httpx.MockTransport(handler),
+        transport=transport,
         base_url="http://test",
     )
 
-    return OllamaClient(
+    client = OllamaClient(
         base_url="http://test",
-        timeout=httpx.Timeout(5.0),
+        timeout=httpx.Timeout(10),
         http_client=http_client,
     )
+
+    return client
 
 
 def call_chat(client):
@@ -211,3 +216,126 @@ def test_owned_client_is_closed():
         pass
 
     assert http_client.is_closed
+
+
+def make_chunk(content="", done=False, **metadata):
+    return {
+        "message": {
+            "role": "assistant",
+            "content": content,
+        },
+        "done": done,
+        **metadata,
+    }
+
+
+def test_stream_returns_deltas_and_final_result():
+
+    chunks = [
+        make_chunk("Hello"),
+        make_chunk(" there"),
+        make_chunk("!", done=False),
+        make_chunk(
+            "",
+            done=True,
+            done_reason="stop",
+            prompt_eval_count=10,
+            eval_count=5,
+            eval_duration=2_000_000_000,
+            load_duration=500_000_000,
+        ),
+    ]
+
+    body = "\n".join(
+        json.dumps(chunk) for chunk in chunks
+    )
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            content=body,
+            request=request,
+        )
+
+    with make_client(handler) as client:
+        events = list(
+            client.stream(
+                [{"role": "user", "content": "Hi"}],
+                model="llama3.2:3b",
+                temperature=0.7,
+                max_tokens=100,
+            )
+        )
+
+    assert len(events) == 4
+
+    assert events[:3] == [
+        TextDelta("Hello"),
+        TextDelta(" there"),
+        TextDelta("!"),
+    ]
+
+    assert isinstance(events[-1], StreamDone)
+
+    result = events[-1].result
+
+    assert result.text == "Hello there!"
+    assert result.stop_reason == "stop"
+    assert result.input_tokens == 10
+    assert result.output_tokens == 5
+    assert result.tokens_per_sec == 2.5
+    assert result.load_duration == 0.5
+
+
+def test_stream_without_done_raises_response_error():
+
+    chunks = [
+        make_chunk("Hello"),
+        make_chunk(" there"),
+    ]
+
+    body = "\n".join(
+        json.dumps(chunk) for chunk in chunks
+    )
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            content=body,
+            request=request,
+        )
+
+    with make_client(handler) as client:
+        with pytest.raises(LLMResponseError):
+            list(
+                client.stream(
+                    [{"role": "user", "content": "Hi"}],
+                    model="llama3.2:3b",
+                    temperature=0.7,
+                    max_tokens=100,
+                )
+            )
+
+
+def test_stream_http_500_raises_retryable_error():
+
+    def handler(request):
+        return httpx.Response(
+            500,
+            json={"error": "Internal server error"},
+            request=request,
+        )
+
+    with make_client(handler) as client:
+        with pytest.raises(LLMHTTPError) as exc_info:
+            list(
+                client.stream(
+                    [{"role": "user", "content": "Hi"}],
+                    model="llama3.2:3b",
+                    temperature=0.7,
+                    max_tokens=100,
+                )
+            )
+
+    assert exc_info.value.retryable is True
+    assert exc_info.value.status == 500
