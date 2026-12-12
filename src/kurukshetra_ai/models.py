@@ -11,3 +11,20 @@ class ChatResult:
     output_tokens: int
     tokens_per_sec: float
     load_duration: float
+
+
+@dataclass(frozen=True)
+class TextDelta:
+    """A piece of generated text received from the model."""
+
+    text: str
+
+
+@dataclass(frozen=True)
+class StreamDone:
+    """Final event containing the completed chat result."""
+
+    result: ChatResult
+
+
+StreamEvent = TextDelta | StreamDone

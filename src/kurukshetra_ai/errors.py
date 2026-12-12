@@ -37,3 +37,12 @@ class LLMHTTPError(LLMError):
 
 class LLMResponseError(LLMError):
     """Invalid or malformed provider response."""
+
+class LLMStreamError(LLMError):
+    """A stream failed after streaming began."""
+
+    retryable = True
+
+    def __init__(self, message: str, partial_text: str):
+        self.partial_text = partial_text
+        super().__init__(message)
