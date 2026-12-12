@@ -1,21 +1,22 @@
 
 import json
-import httpx
-
 from typing import Iterator
 
+import httpx
+
 from kurukshetra_ai.config import OLLAMA_CHAT_URL
-from kurukshetra_ai.models import (
-    ChatResult,
-    TextDelta,
-    StreamDone,
-    StreamEvent,
-)
 from kurukshetra_ai.errors import (
     LLMConnectionError,
-    LLMTimeoutError,
     LLMHTTPError,
     LLMResponseError,
+    LLMStreamError,
+    LLMTimeoutError,
+)
+from kurukshetra_ai.models import (
+    ChatResult,
+    StreamDone,
+    StreamEvent,
+    TextDelta,
 )
 
 
@@ -39,6 +40,7 @@ class OllamaClient:
             self.http_client = http_client
 
     def close(self):
+        """Close only clients created by this instance."""
         if self._owns_client:
             self.http_client.close()
 
@@ -48,23 +50,30 @@ class OllamaClient:
     def __exit__(self, exc_type, exc_value, traceback):
         self.close()
 
-    def _raise_http_error(
+    def _raise_for_status(
         self,
-        error: httpx.HTTPStatusError,
+        response: httpx.Response,
     ) -> None:
-        response = error.response
+        """Raise a typed HTTP error, preserving the response body."""
+        try:
+            response.raise_for_status()
 
-        body = response.read().decode(
-            response.encoding or "utf-8",
-            errors="replace",
-        )
+        except httpx.HTTPStatusError as exc:
+            body = response.read().decode(
+                response.encoding or "utf-8",
+                errors="replace",
+            )
 
-        raise LLMHTTPError(
-            status=response.status_code,
-            body=body,
-        ) from error
+            raise LLMHTTPError(
+                status=response.status_code,
+                body=body,
+            ) from exc
 
-    def _raise_transport_error(self, error: httpx.RequestError):
+    def _raise_transport_error(
+        self,
+        error: httpx.RequestError,
+    ) -> None:
+        """Convert HTTPX transport errors into application errors."""
         if isinstance(error, httpx.TimeoutException):
             raise LLMTimeoutError(
                 "Ollama request timed out."
@@ -80,6 +89,7 @@ class OllamaClient:
             f"Ollama request failed: {error}"
         ) from error
 
+    
     def chat(
         self,
         messages: list[dict[str, str]],
@@ -104,16 +114,7 @@ class OllamaClient:
                 OLLAMA_CHAT_URL,
                 json=payload,
             )
-            response.raise_for_status()
-
-        except httpx.TimeoutException as error:
-            self._raise_transport_error(error)
-
-        except httpx.ConnectError as error:
-            self._raise_transport_error(error)
-
-        except httpx.HTTPStatusError as error:
-            self._raise_http_error(error)
+            self._raise_for_status(response)
 
         except httpx.RequestError as error:
             self._raise_transport_error(error)
@@ -148,15 +149,8 @@ class OllamaClient:
         input_tokens = result.get("prompt_eval_count", 0)
         output_tokens = result.get("eval_count", 0)
 
-        eval_duration = (
-            result.get("eval_duration", 0)
-            / 1_000_000_000
-        )
-
-        load_duration = (
-            result.get("load_duration", 0)
-            / 1_000_000_000
-        )
+        eval_duration = result.get("eval_duration", 0) / 1_000_000_000
+        load_duration = result.get("load_duration", 0) / 1_000_000_000
 
         tokens_per_sec = (
             output_tokens / eval_duration
@@ -172,6 +166,7 @@ class OllamaClient:
             tokens_per_sec=tokens_per_sec,
             load_duration=load_duration,
         )
+
 
     def stream(
         self,
@@ -192,25 +187,20 @@ class OllamaClient:
             },
         }
 
-        text_parts = []
+        text_parts: list[str] = []
         received_data = False
 
         try:
-            # The context manager stays active for the entire iteration.
+            # Keep the response open for the entire iteration.
             with self.http_client.stream(
                 "POST",
                 OLLAMA_CHAT_URL,
                 json=payload,
             ) as response:
 
-                try:
-                    response.raise_for_status()
-                except httpx.HTTPStatusError as exc:
-                    body = response.read().decode("utf-8", errors="replace")
-                    raise LLMHTTPError(
-                        status=response.status_code,
-                        body=body,
-                    ) from exc
+                # Must happen inside the with block because
+                # the streamed response body is not yet buffered.
+                self._raise_for_status(response)
 
                 for line in response.iter_lines():
 
@@ -230,6 +220,17 @@ class OllamaClient:
                     if not isinstance(chunk, dict):
                         raise LLMResponseError(
                             "Ollama returned an unexpected stream chunk."
+                        )
+
+                    # Provider errors must be checked before
+                    # looking for the normal message object.
+                    if "error" in chunk:
+                        raise LLMStreamError(
+                            message=(
+                                f"Ollama streaming error: "
+                                f"{chunk['error']}"
+                            ),
+                            partial_text="".join(text_parts),
                         )
 
                     message = chunk.get("message")
@@ -285,10 +286,7 @@ class OllamaClient:
                             load_duration=load_duration,
                         )
 
-                        # Only emit this event when Ollama
-                        # actually sends done=True.
                         yield StreamDone(result=result)
-
                         return
 
             # The server closed the stream without completion.
@@ -298,11 +296,15 @@ class OllamaClient:
 
         except httpx.RequestError as error:
 
-            # Once streaming has started, a transport failure
-            # means the response is incomplete.
+            # Once data has arrived, a transport failure means
+            # the generated response is incomplete.
             if received_data:
-                raise LLMResponseError(
-                    "Ollama stream was interrupted before completion."
+                raise LLMStreamError(
+                    message=(
+                        "Ollama stream was interrupted "
+                        "before completion."
+                    ),
+                    partial_text="".join(text_parts),
                 ) from error
 
             self._raise_transport_error(error)

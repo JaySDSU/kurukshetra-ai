@@ -11,6 +11,7 @@ from kurukshetra_ai.errors import (
     LLMConnectionError,
     LLMHTTPError,
     LLMResponseError,
+    LLMStreamError,
     LLMTimeoutError,
 )
 
@@ -59,6 +60,15 @@ def call_chat(client):
     )
 
 
+def call_stream(client):
+    return client.stream(
+        [{"role": "user", "content": "Hi"}],
+        model="llama3.2:3b",
+        temperature=0.7,
+        max_tokens=100,
+    )
+
+
 def test_happy_path_and_payload():
 
     def handler(request):
@@ -75,6 +85,7 @@ def test_happy_path_and_payload():
         return httpx.Response(
             200,
             json=success_response(),
+            request=request,
         )
 
     with make_client(handler) as client:
@@ -93,6 +104,7 @@ def test_length_response_is_successful():
         return httpx.Response(
             200,
             json=success_response("length"),
+            request=request,
         )
 
     with make_client(handler) as client:
@@ -134,6 +146,7 @@ def test_http_500_is_retryable():
         return httpx.Response(
             500,
             text="Internal Server Error",
+            request=request,
         )
 
     with make_client(handler) as client:
@@ -142,6 +155,7 @@ def test_http_500_is_retryable():
 
     assert exc.value.status == 500
     assert exc.value.retryable is True
+    assert exc.value.body == "Internal Server Error"
 
 
 def test_http_404_is_not_retryable():
@@ -150,6 +164,7 @@ def test_http_404_is_not_retryable():
         return httpx.Response(
             404,
             text="Model not found",
+            request=request,
         )
 
     with make_client(handler) as client:
@@ -158,6 +173,7 @@ def test_http_404_is_not_retryable():
 
     assert exc.value.status == 404
     assert exc.value.retryable is False
+    assert exc.value.body == "Model not found"
 
 
 def test_missing_message():
@@ -166,6 +182,7 @@ def test_missing_message():
         return httpx.Response(
             200,
             json={"error": "x"},
+            request=request,
         )
 
     with make_client(handler) as client:
@@ -179,6 +196,7 @@ def test_invalid_json():
         return httpx.Response(
             200,
             text="invalid json",
+            request=request,
         )
 
     with make_client(handler) as client:
@@ -258,14 +276,7 @@ def test_stream_returns_deltas_and_final_result():
         )
 
     with make_client(handler) as client:
-        events = list(
-            client.stream(
-                [{"role": "user", "content": "Hi"}],
-                model="llama3.2:3b",
-                temperature=0.7,
-                max_tokens=100,
-            )
-        )
+        events = list(call_stream(client))
 
     assert len(events) == 4
 
@@ -306,36 +317,90 @@ def test_stream_without_done_raises_response_error():
         )
 
     with make_client(handler) as client:
-        with pytest.raises(LLMResponseError):
-            list(
-                client.stream(
-                    [{"role": "user", "content": "Hi"}],
-                    model="llama3.2:3b",
-                    temperature=0.7,
-                    max_tokens=100,
-                )
-            )
+        with pytest.raises(
+            LLMResponseError,
+            match="without a done=True chunk",
+        ):
+            list(call_stream(client))
 
 
-def test_stream_http_500_raises_retryable_error():
+def test_stream_http_500_reads_unbuffered_body():
 
     def handler(request):
         return httpx.Response(
             500,
-            json={"error": "Internal server error"},
+            stream=httpx.ByteStream(b"boom"),
             request=request,
         )
 
     with make_client(handler) as client:
         with pytest.raises(LLMHTTPError) as exc_info:
-            list(
-                client.stream(
-                    [{"role": "user", "content": "Hi"}],
-                    model="llama3.2:3b",
-                    temperature=0.7,
-                    max_tokens=100,
-                )
+            list(call_stream(client))
+
+    assert exc_info.value.status == 500
+    assert exc_info.value.retryable is True
+    assert exc_info.value.body == "boom"
+
+
+def test_stream_provider_error_preserves_partial_text():
+
+    chunks = [
+        make_chunk("Some text"),
+        {"error": "model runner crashed"},
+    ]
+
+    body = "\n".join(
+        json.dumps(chunk) for chunk in chunks
+    )
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            content=body,
+            request=request,
+        )
+
+    with make_client(handler) as client:
+        with pytest.raises(LLMStreamError) as exc_info:
+            list(call_stream(client))
+
+    assert "model runner crashed" in str(exc_info.value)
+    assert exc_info.value.partial_text == "Some text"
+    assert exc_info.value.retryable is True
+
+
+def test_stream_connection_drop_preserves_partial_text():
+
+    class InterruptedStream(httpx.SyncByteStream):
+        def __init__(self, request):
+            self.request = request
+
+        def __iter__(self):
+            chunk = make_chunk("Partial answer")
+
+            yield (
+                json.dumps(chunk) + "\n"
+            ).encode("utf-8")
+
+            raise httpx.ReadError(
+                "Connection dropped",
+                request=self.request,
             )
 
+        def close(self):
+            pass
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            stream=InterruptedStream(request),
+            request=request,
+        )
+
+    with make_client(handler) as client:
+        with pytest.raises(LLMStreamError) as exc_info:
+            list(call_stream(client))
+
+    assert exc_info.value.partial_text == "Partial answer"
     assert exc_info.value.retryable is True
-    assert exc_info.value.status == 500
+    assert "interrupted before completion" in str(exc_info.value)
