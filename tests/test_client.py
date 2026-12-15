@@ -1,4 +1,3 @@
-
 import json
 
 import httpx
@@ -16,16 +15,12 @@ from kurukshetra_ai.errors import (
 )
 
 
-MESSAGES = [
-    {"role": "user", "content": "Hello"}
-]
+MESSAGES = [{"role": "user", "content": "Hello"}]
 
 
 def success_response(done_reason="stop"):
     return {
-        "message": {
-            "content": "Hello from Ollama!"
-        },
+        "message": {"content": "Hello from Ollama!"},
         "done_reason": done_reason,
         "prompt_eval_count": 10,
         "eval_count": 20,
@@ -264,9 +259,7 @@ def test_stream_returns_deltas_and_final_result():
         ),
     ]
 
-    body = "\n".join(
-        json.dumps(chunk) for chunk in chunks
-    )
+    body = "\n".join(json.dumps(chunk) for chunk in chunks)
 
     def handler(request):
         return httpx.Response(
@@ -305,9 +298,7 @@ def test_stream_without_done_raises_response_error():
         make_chunk(" there"),
     ]
 
-    body = "\n".join(
-        json.dumps(chunk) for chunk in chunks
-    )
+    body = "\n".join(json.dumps(chunk) for chunk in chunks)
 
     def handler(request):
         return httpx.Response(
@@ -349,9 +340,7 @@ def test_stream_provider_error_preserves_partial_text():
         {"error": "model runner crashed"},
     ]
 
-    body = "\n".join(
-        json.dumps(chunk) for chunk in chunks
-    )
+    body = "\n".join(json.dumps(chunk) for chunk in chunks)
 
     def handler(request):
         return httpx.Response(
@@ -378,9 +367,7 @@ def test_stream_connection_drop_preserves_partial_text():
         def __iter__(self):
             chunk = make_chunk("Partial answer")
 
-            yield (
-                json.dumps(chunk) + "\n"
-            ).encode("utf-8")
+            yield (json.dumps(chunk) + "\n").encode("utf-8")
 
             raise httpx.ReadError(
                 "Connection dropped",

@@ -1,4 +1,3 @@
-
 import json
 from typing import Iterator
 
@@ -75,21 +74,15 @@ class OllamaClient:
     ) -> None:
         """Convert HTTPX transport errors into application errors."""
         if isinstance(error, httpx.TimeoutException):
-            raise LLMTimeoutError(
-                "Ollama request timed out."
-            ) from error
+            raise LLMTimeoutError("Ollama request timed out.") from error
 
         if isinstance(error, httpx.ConnectError):
             raise LLMConnectionError(
-                "Cannot connect to Ollama. "
-                "Make sure Ollama is running."
+                "Cannot connect to Ollama. Make sure Ollama is running."
             ) from error
 
-        raise LLMConnectionError(
-            f"Ollama request failed: {error}"
-        ) from error
+        raise LLMConnectionError(f"Ollama request failed: {error}") from error
 
-    
     def chat(
         self,
         messages: list[dict[str, str]],
@@ -123,28 +116,20 @@ class OllamaClient:
             result = response.json()
 
         except ValueError as error:
-            raise LLMResponseError(
-                "Ollama returned invalid JSON."
-            ) from error
+            raise LLMResponseError("Ollama returned invalid JSON.") from error
 
         if not isinstance(result, dict):
-            raise LLMResponseError(
-                "Ollama returned an unexpected response."
-            )
+            raise LLMResponseError("Ollama returned an unexpected response.")
 
         message = result.get("message")
 
         if not isinstance(message, dict):
-            raise LLMResponseError(
-                "Ollama response is missing message."
-            )
+            raise LLMResponseError("Ollama response is missing message.")
 
         assistant_text = message.get("content")
 
         if not isinstance(assistant_text, str):
-            raise LLMResponseError(
-                "Ollama response is missing valid message content."
-            )
+            raise LLMResponseError("Ollama response is missing valid message content.")
 
         input_tokens = result.get("prompt_eval_count", 0)
         output_tokens = result.get("eval_count", 0)
@@ -152,11 +137,7 @@ class OllamaClient:
         eval_duration = result.get("eval_duration", 0) / 1_000_000_000
         load_duration = result.get("load_duration", 0) / 1_000_000_000
 
-        tokens_per_sec = (
-            output_tokens / eval_duration
-            if eval_duration > 0
-            else 0.0
-        )
+        tokens_per_sec = output_tokens / eval_duration if eval_duration > 0 else 0.0
 
         return ChatResult(
             text=assistant_text,
@@ -166,7 +147,6 @@ class OllamaClient:
             tokens_per_sec=tokens_per_sec,
             load_duration=load_duration,
         )
-
 
     def stream(
         self,
@@ -197,13 +177,11 @@ class OllamaClient:
                 OLLAMA_CHAT_URL,
                 json=payload,
             ) as response:
-
                 # Must happen inside the with block because
                 # the streamed response body is not yet buffered.
                 self._raise_for_status(response)
 
                 for line in response.iter_lines():
-
                     if not line:
                         continue
 
@@ -226,55 +204,35 @@ class OllamaClient:
                     # looking for the normal message object.
                     if "error" in chunk:
                         raise LLMStreamError(
-                            message=(
-                                f"Ollama streaming error: "
-                                f"{chunk['error']}"
-                            ),
+                            message=(f"Ollama streaming error: {chunk['error']}"),
                             partial_text="".join(text_parts),
                         )
 
                     message = chunk.get("message")
 
                     if not isinstance(message, dict):
-                        raise LLMResponseError(
-                            "Streaming chunk is missing message."
-                        )
+                        raise LLMResponseError("Streaming chunk is missing message.")
 
                     content = message.get("content")
 
                     if not isinstance(content, str):
-                        raise LLMResponseError(
-                            "Streaming chunk has invalid content."
-                        )
+                        raise LLMResponseError("Streaming chunk has invalid content.")
 
                     if content:
                         text_parts.append(content)
                         yield TextDelta(text=content)
 
                     if chunk.get("done") is True:
+                        eval_count = chunk.get("eval_count", 0)
 
-                        eval_count = chunk.get(
-                            "eval_count", 0
-                        )
+                        prompt_eval_count = chunk.get("prompt_eval_count", 0)
 
-                        prompt_eval_count = chunk.get(
-                            "prompt_eval_count", 0
-                        )
+                        eval_duration = chunk.get("eval_duration", 0) / 1_000_000_000
 
-                        eval_duration = (
-                            chunk.get("eval_duration", 0)
-                            / 1_000_000_000
-                        )
-
-                        load_duration = (
-                            chunk.get("load_duration", 0)
-                            / 1_000_000_000
-                        )
+                        load_duration = chunk.get("load_duration", 0) / 1_000_000_000
 
                         tokens_per_sec = (
-                            eval_count / eval_duration
-                            if eval_duration > 0
-                            else 0.0
+                            eval_count / eval_duration if eval_duration > 0 else 0.0
                         )
 
                         result = ChatResult(
@@ -290,20 +248,14 @@ class OllamaClient:
                         return
 
             # The server closed the stream without completion.
-            raise LLMResponseError(
-                "Ollama stream ended without a done=True chunk."
-            )
+            raise LLMResponseError("Ollama stream ended without a done=True chunk.")
 
         except httpx.RequestError as error:
-
             # Once data has arrived, a transport failure means
             # the generated response is incomplete.
             if received_data:
                 raise LLMStreamError(
-                    message=(
-                        "Ollama stream was interrupted "
-                        "before completion."
-                    ),
+                    message=("Ollama stream was interrupted before completion."),
                     partial_text="".join(text_parts),
                 ) from error
 
