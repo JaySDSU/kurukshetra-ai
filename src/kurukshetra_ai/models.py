@@ -2,6 +2,14 @@ from dataclasses import dataclass
 
 
 @dataclass
+class Message:
+    """A message in a chat."""
+
+    role: str
+    content: str
+
+
+@dataclass
 class ChatResult:
     """Standardized LLM response."""
 
