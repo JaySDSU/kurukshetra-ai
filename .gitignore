@@ -6,6 +6,6 @@ __pycache__/
 .ruff_cache/
 dist/
 build/
-
+.vscode/
 # Python packaging
 *.egg-info/

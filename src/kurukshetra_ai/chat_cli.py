@@ -1,9 +1,16 @@
 from collections.abc import Callable
 import time
-
+import argparse
+import httpx
+from kurukshetra_ai.history import trim_history
 from kurukshetra_ai.errors import LLMError
 from kurukshetra_ai.models import StreamDone, TextDelta
 from kurukshetra_ai.session import ChatSession
+from kurukshetra_ai.client import OllamaClient
+from kurukshetra_ai.config import get_config
+
+
+from dotenv import load_dotenv
 
 
 def run_repl(
@@ -13,6 +20,8 @@ def run_repl(
     model: str,
     temperature: float,
     max_tokens: int,
+    num_ctx: int = 8192,
+    margin: int = 500,
     input_fn: Callable = input,
     print_fn: Callable = print,
     clock_fn: Callable = time.perf_counter,
@@ -22,8 +31,18 @@ def run_repl(
     while True:
         try:
             user_input = input_fn("\nYou: ")
+
         except EOFError:
+            # stdin was closed; exit gracefully.
             print_fn("\nGoodbye!")
+            break
+
+        except KeyboardInterrupt:
+            # User pressed Ctrl+C at the input prompt.
+            try:
+                print_fn("\nGoodbye!")
+            except KeyboardInterrupt:
+                pass
             break
 
         user_input = user_input.strip()
@@ -50,8 +69,16 @@ def run_repl(
         first_token_time = None
 
         try:
-            request_messages = [message.copy() for message in session.messages]
+            budget = num_ctx - max_tokens - margin
 
+            request_messages = trim_history(
+                session.messages,
+                budget,
+            )
+
+            request_messages = [
+                message.copy() for message in request_messages
+            ]
             events = client.stream(
                 request_messages,
                 model=model,
@@ -101,3 +128,53 @@ def run_repl(
         finally:
             if events is not None:
                 events.close()
+
+def main(argv: list[str] | None = None) -> None:
+    load_dotenv()
+    config = get_config()
+
+    parser = argparse.ArgumentParser(
+        description="Kurukshetra AI - Interactive Chat"
+    )
+
+    parser.add_argument("--model", default=config["model"])
+    parser.add_argument("--temperature", type=float, default=0.7)
+    parser.add_argument("--max-tokens", type=int, default=200)
+    parser.add_argument("--num-ctx", type=int, default=8192)
+    parser.add_argument("--margin", type=int, default=500)
+
+    args = parser.parse_args(argv)
+
+    session = ChatSession(
+        system_prompt="You are a helpful AI assistant."
+    )
+
+    timeout = httpx.Timeout(
+        connect=3,
+        read=120,
+        write=10,
+        pool=5,
+    )
+
+    try:
+        with OllamaClient(
+            base_url=config["base_url"],
+            timeout=timeout,
+        ) as client:
+            run_repl(
+                client,
+                session,
+                model=args.model,
+                temperature=args.temperature,
+                max_tokens=args.max_tokens,
+                num_ctx=args.num_ctx,
+                margin=args.margin,
+            )
+
+    except LLMError as error:
+        print(f"\nLLM Error: {error}")
+        print(f"Retryable: {error.retryable}")
+
+
+if __name__ == "__main__":
+    main()

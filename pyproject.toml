@@ -21,3 +21,7 @@ where = ["src"]
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
+
+[project.scripts]
+kurukshetra-ai = "kurukshetra_ai.main:main"
+kurukshetra-chat = "kurukshetra_ai.chat_cli:main"
