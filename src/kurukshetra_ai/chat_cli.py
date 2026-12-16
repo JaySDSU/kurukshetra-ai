@@ -1,4 +1,5 @@
 from collections.abc import Callable
+import time
 
 from kurukshetra_ai.errors import LLMError
 from kurukshetra_ai.models import StreamDone, TextDelta
@@ -14,6 +15,7 @@ def run_repl(
     max_tokens: int,
     input_fn: Callable = input,
     print_fn: Callable = print,
+    clock_fn: Callable = time.perf_counter,
 ) -> None:
     print_fn("Chat started. Type /exit to quit, /reset to clear history.")
 
@@ -38,15 +40,17 @@ def run_repl(
             print_fn("Conversation history cleared.")
             continue
 
-        # Add the user message before sending the request.
         session.add_user(user_input)
 
         print_fn("Assistant: ", end="", flush=True)
 
+        events = None
         completed = False
+        request_start = clock_fn()
+        first_token_time = None
 
         try:
-            request_messages = list(session.messages)
+            request_messages = [message.copy() for message in session.messages]
 
             events = client.stream(
                 request_messages,
@@ -55,35 +59,45 @@ def run_repl(
                 max_tokens=max_tokens,
             )
 
-            response_parts = []
-
             for event in events:
                 if isinstance(event, TextDelta):
-                    response_parts.append(event.text)
-
-                    # Print each chunk immediately.
+                    if first_token_time is None:
+                        first_token_time = clock_fn()
                     print_fn(event.text, end="", flush=True)
 
                 elif isinstance(event, StreamDone):
                     result = event.result
-
-                    # Only store the assistant response after completion.
                     session.add_assistant(result.text)
                     session.last_prompt_tokens = result.input_tokens
-
                     completed = True
+                    if first_token_time is not None:
+                        ttft = first_token_time - request_start
+                        print_fn(f"\nTTFT: {ttft:.3f}s")
+                    else:
+                        print_fn("\nTTFT: N/A (no text received)")
+                    print_fn(f"\nInput tokens: {result.input_tokens}")
+                    print_fn(f"Output tokens: {result.output_tokens}")
+                    print_fn(f"Tokens/sec: {result.tokens_per_sec:.2f}")
+                    print_fn(f"Model load time: {result.load_duration:.3f}s")
 
             if not completed:
                 raise RuntimeError("Stream ended without a completion event.")
 
             print_fn()
 
+        except KeyboardInterrupt:
+            session.rollback_user()
+            print_fn("\n\n[Generation interrupted]")
+
         except LLMError as error:
             session.rollback_user()
-
             print_fn(f"\n\nLLM Error: {error}")
             print_fn(f"Retryable: {error.retryable}")
 
         except RuntimeError as error:
             session.rollback_user()
             print_fn(f"\n\nStream Error: {error}")
+
+        finally:
+            if events is not None:
+                events.close()
