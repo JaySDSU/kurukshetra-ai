@@ -71,19 +71,15 @@ def run_repl(
         try:
             budget = num_ctx - max_tokens - margin
 
-            request_messages = trim_history(
-                session.messages,
-                budget,
-            )
-
-            request_messages = [
-                message.copy() for message in request_messages
-            ]
+            session.messages = trim_history(session.messages, budget)
+            request_messages = [message.copy() for message in session.messages]
+            
             events = client.stream(
                 request_messages,
                 model=model,
                 temperature=temperature,
                 max_tokens=max_tokens,
+                num_ctx=num_ctx,
             )
 
             for event in events:

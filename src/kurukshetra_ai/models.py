@@ -1,13 +1,7 @@
 from dataclasses import dataclass
 
 
-@dataclass
-class Message:
-    """A message in a chat."""
-
-    role: str
-    content: str
-
+Message = dict[str, str]
 
 @dataclass
 class ChatResult:

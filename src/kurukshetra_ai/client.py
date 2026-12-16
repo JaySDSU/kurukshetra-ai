@@ -90,6 +90,7 @@ class OllamaClient:
         model: str,
         temperature: float,
         max_tokens: int,
+        num_ctx: int | None = None
     ) -> ChatResult:
 
         payload = {
@@ -102,6 +103,8 @@ class OllamaClient:
             },
         }
 
+        if num_ctx is not None:
+            payload["options"]["num_ctx"] = num_ctx
         try:
             response = self.http_client.post(
                 OLLAMA_CHAT_URL,
@@ -155,6 +158,7 @@ class OllamaClient:
         model: str,
         temperature: float,
         max_tokens: int,
+        num_ctx: int,
     ) -> Iterator[StreamEvent]:
 
         payload = {
@@ -164,6 +168,7 @@ class OllamaClient:
             "options": {
                 "temperature": temperature,
                 "num_predict": max_tokens,
+                "num_ctx": num_ctx,
             },
         }
 

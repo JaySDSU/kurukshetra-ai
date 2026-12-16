@@ -61,6 +61,7 @@ def call_stream(client):
         model="llama3.2:3b",
         temperature=0.7,
         max_tokens=100,
+        num_ctx=512
     )
 
 
@@ -391,3 +392,20 @@ def test_stream_connection_drop_preserves_partial_text():
     assert exc_info.value.partial_text == "Partial answer"
     assert exc_info.value.retryable is True
     assert "interrupted before completion" in str(exc_info.value)
+
+def test_stream_sends_num_ctx_in_options():
+    seen = {}
+
+    def handler(request):
+        seen["payload"] = json.loads(request.content)
+        body = json.dumps(make_chunk("", done=True, done_reason="stop"))
+        return httpx.Response(200, content=body, request=request)
+
+    with make_client(handler) as client:
+        list(client.stream(
+            [{"role": "user", "content": "Hi"}],
+            model="llama3.2:3b", temperature=0.7,
+            max_tokens=100, num_ctx=8192,
+        ))
+
+    assert seen["payload"]["options"]["num_ctx"] == 8192

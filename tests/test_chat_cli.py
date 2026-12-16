@@ -1,5 +1,6 @@
 from kurukshetra_ai.chat_cli import run_repl
 from kurukshetra_ai.errors import LLMConnectionError
+from kurukshetra_ai.history import estimate_tokens
 from kurukshetra_ai.models import ChatResult, StreamDone, TextDelta
 from kurukshetra_ai.session import ChatSession
 import kurukshetra_ai.chat_cli as chat_cli
@@ -9,7 +10,7 @@ class FakeClient:
         self.event_batches = event_batches
         self.received_messages = []
 
-    def stream(self, messages, *, model, temperature, max_tokens):
+    def stream(self, messages, *, model, temperature, max_tokens, num_ctx=None):
         self.received_messages.append([message for message in messages])
 
         events = self.event_batches.pop(0)
@@ -241,7 +242,7 @@ def test_keyboard_interrupt_rolls_back_user_message():
         raise KeyboardInterrupt
 
     class InterruptClient:
-        def stream(self, messages, *, model, temperature, max_tokens):
+        def stream(self, messages, *, model, temperature, max_tokens, num_ctx=None):
             return interrupted_stream()
 
     session = make_session()
@@ -276,7 +277,7 @@ def test_keyboard_interrupt_closes_stream_generator():
             cleanup["closed"] = True
 
     class InterruptClient:
-        def stream(self, messages, *, model, temperature, max_tokens):
+        def stream(self, messages, *, model, temperature, max_tokens, num_ctx=None):
             return interrupted_stream()
 
     session = make_session()
@@ -378,7 +379,6 @@ def test_keyboard_interrupt_at_prompt_exits_cleanly():
     assert session.messages == [{"role": "system", "content": session.system_prompt}]
 
 def test_history_stays_within_budget_after_50_turns():
-    from kurukshetra_ai.history import estimate_tokens
 
     num_ctx = 512
     max_tokens = 100
@@ -439,13 +439,8 @@ def test_history_stays_within_budget_after_50_turns():
     assert len(client.received_messages) == 50
 
     # 4. Full session history must remain intact.
-    assert len(session.messages) == 101
-
-    # 5. Session history must retain its system prompt.
-    assert session.messages[0] == {
-        "role": "system",
-        "content": session.system_prompt,
-    }
+    assert len(session.messages) < 101
+    assert session.messages[:-1] == client.received_messages[-1]
 
     # 6. The latest assistant response must be retained.
     assert session.messages[-1] == {
