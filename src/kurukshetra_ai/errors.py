@@ -23,20 +23,16 @@ class LLMHTTPError(LLMError):
         self.status = status
         self.body = body
 
-        super().__init__(
-            f"LLM HTTP error {status}: {body}"
-        )
+        super().__init__(f"LLM HTTP error {status}: {body}")
 
     @property
     def retryable(self) -> bool:
-        return self.status in {
-            408, 409, 429,
-            500, 502, 503, 504
-        }
+        return self.status in {408, 409, 429, 500, 502, 503, 504}
 
 
 class LLMResponseError(LLMError):
     """Invalid or malformed provider response."""
+
 
 class LLMStreamError(LLMError):
     """A stream failed after streaming began."""

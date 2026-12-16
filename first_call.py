@@ -1,4 +1,3 @@
-
 import json
 import time
 import httpx
@@ -17,22 +16,19 @@ USER_PROMPT = "Explain what an LLM is in simple terms."
 # Build HTTP request
 # --------------------------------------------------
 
+
 def build_payload(stream: bool) -> dict:
     return {
         "model": MODEL,
-        "messages": [
-            {
-                "role": "user",
-                "content": USER_PROMPT
-            }
-        ],
-        "stream": stream
+        "messages": [{"role": "user", "content": USER_PROMPT}],
+        "stream": stream,
     }
 
 
 # --------------------------------------------------
 # Checkpoint A: Non-streaming request
 # --------------------------------------------------
+
 
 def non_streaming_call():
 
@@ -43,11 +39,7 @@ def non_streaming_call():
     start_time = time.perf_counter()
 
     try:
-        response = httpx.post(
-            OLLAMA_URL,
-            json=payload,
-            timeout=180.0
-        )
+        response = httpx.post(OLLAMA_URL, json=payload, timeout=180.0)
         response.raise_for_status()
 
         result = response.json()
@@ -77,6 +69,7 @@ def non_streaming_call():
 # Checkpoint B + C: Streaming and metrics
 # --------------------------------------------------
 
+
 def streaming_call():
 
     print("\n========== STREAMING ==========\n")
@@ -91,20 +84,13 @@ def streaming_call():
     final_metrics = {}
 
     try:
-        with httpx.stream(
-            "POST",
-            OLLAMA_URL,
-            json=payload,
-            timeout=180.0
-        ) as response:
-
+        with httpx.stream("POST", OLLAMA_URL, json=payload, timeout=180.0) as response:
             response.raise_for_status()
 
             print("LLM Response:\n")
 
             # Read response one decoded line at a time.
             for line in response.iter_lines():
-
                 if not line.strip():
                     continue
 
@@ -145,9 +131,7 @@ def streaming_call():
 
         generation_seconds = eval_duration / 1_000_000_000
         tokens_per_second = (
-            output_tokens / generation_seconds
-            if generation_seconds > 0
-            else 0
+            output_tokens / generation_seconds if generation_seconds > 0 else 0
         )
 
         print(f"Input Tokens: {prompt_tokens}")
@@ -173,7 +157,6 @@ def streaming_call():
 # --------------------------------------------------
 
 if __name__ == "__main__":
-
     print("Kurukshetra AI - First LLM Integration")
 
     non_streaming_call()

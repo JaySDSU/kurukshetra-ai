@@ -1,4 +1,3 @@
-
 import json
 
 import httpx
@@ -16,16 +15,12 @@ from kurukshetra_ai.errors import (
 )
 
 
-MESSAGES = [
-    {"role": "user", "content": "Hello"}
-]
+MESSAGES = [{"role": "user", "content": "Hello"}]
 
 
 def success_response(done_reason="stop"):
     return {
-        "message": {
-            "content": "Hello from Ollama!"
-        },
+        "message": {"content": "Hello from Ollama!"},
         "done_reason": done_reason,
         "prompt_eval_count": 10,
         "eval_count": 20,
@@ -66,6 +61,7 @@ def call_stream(client):
         model="llama3.2:3b",
         temperature=0.7,
         max_tokens=100,
+        num_ctx=512
     )
 
 
@@ -264,9 +260,7 @@ def test_stream_returns_deltas_and_final_result():
         ),
     ]
 
-    body = "\n".join(
-        json.dumps(chunk) for chunk in chunks
-    )
+    body = "\n".join(json.dumps(chunk) for chunk in chunks)
 
     def handler(request):
         return httpx.Response(
@@ -305,9 +299,7 @@ def test_stream_without_done_raises_response_error():
         make_chunk(" there"),
     ]
 
-    body = "\n".join(
-        json.dumps(chunk) for chunk in chunks
-    )
+    body = "\n".join(json.dumps(chunk) for chunk in chunks)
 
     def handler(request):
         return httpx.Response(
@@ -349,9 +341,7 @@ def test_stream_provider_error_preserves_partial_text():
         {"error": "model runner crashed"},
     ]
 
-    body = "\n".join(
-        json.dumps(chunk) for chunk in chunks
-    )
+    body = "\n".join(json.dumps(chunk) for chunk in chunks)
 
     def handler(request):
         return httpx.Response(
@@ -378,9 +368,7 @@ def test_stream_connection_drop_preserves_partial_text():
         def __iter__(self):
             chunk = make_chunk("Partial answer")
 
-            yield (
-                json.dumps(chunk) + "\n"
-            ).encode("utf-8")
+            yield (json.dumps(chunk) + "\n").encode("utf-8")
 
             raise httpx.ReadError(
                 "Connection dropped",
@@ -404,3 +392,20 @@ def test_stream_connection_drop_preserves_partial_text():
     assert exc_info.value.partial_text == "Partial answer"
     assert exc_info.value.retryable is True
     assert "interrupted before completion" in str(exc_info.value)
+
+def test_stream_sends_num_ctx_in_options():
+    seen = {}
+
+    def handler(request):
+        seen["payload"] = json.loads(request.content)
+        body = json.dumps(make_chunk("", done=True, done_reason="stop"))
+        return httpx.Response(200, content=body, request=request)
+
+    with make_client(handler) as client:
+        list(client.stream(
+            [{"role": "user", "content": "Hi"}],
+            model="llama3.2:3b", temperature=0.7,
+            max_tokens=100, num_ctx=8192,
+        ))
+
+    assert seen["payload"]["options"]["num_ctx"] == 8192

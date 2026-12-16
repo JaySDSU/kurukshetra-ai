@@ -1,4 +1,3 @@
-
 import argparse
 
 import httpx
@@ -14,9 +13,7 @@ def main():
     load_dotenv()
     config = get_config()
 
-    parser = argparse.ArgumentParser(
-        description="Kurukshetra AI - Ollama Client"
-    )
+    parser = argparse.ArgumentParser(description="Kurukshetra AI - Ollama Client")
 
     parser.add_argument(
         "prompt",
@@ -67,7 +64,6 @@ def main():
             base_url=config["base_url"],
             timeout=timeout,
         ) as client:
-
             result = client.chat(
                 messages,
                 model=args.model,

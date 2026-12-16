@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 
 
+Message = dict[str, str]
+
 @dataclass
 class ChatResult:
     """Standardized LLM response."""
